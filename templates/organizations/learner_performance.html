@@ -7,7 +7,7 @@
         <h1 class="h2 text-slate">{{ learner.get_full_name|default:learner.email }}</h1>
         <p class="text-muted mb-0">{{ membership.department|default:"No department" }} · {{ membership.active|yesno:"Active,Inactive" }}</p>
       </div>
-      <a class="btn btn-outline-primary" href="{% url 'organizations:reports' %}">Back to Reports</a>
+      <a class="btn btn-outline-primary" href="{% url 'organizations:reports' %}{% if filter_query %}?{{ filter_query }}{% endif %}#learner-results">Back to Reports</a>
     </div>
 
     {% for row in course_rows %}
@@ -55,7 +55,7 @@
         </div>
       </section>
     {% empty %}
-      <div class="empty-state">This learner has not been enrolled in any courses yet.</div>
+      <div class="empty-state">No enrollments found for this learner.</div>
     {% endfor %}
   </div>
 </section>

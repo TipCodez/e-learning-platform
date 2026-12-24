@@ -1,4 +1,6 @@
+import csv
 import re
+from io import StringIO
 
 from django.core import mail
 from django.test import TestCase, override_settings
@@ -185,6 +187,72 @@ class OrganizationPerformanceReportTests(TestCase):
         self.assertIn("Amina Mensah", content)
         self.assertIn("reports.learner@example.com", content)
         self.assertNotIn("csv.other@example.com", content)
+
+    def test_course_and_completion_filters_scope_reports_export_and_snapshot(self):
+        Enrollment.objects.filter(student=self.learner, course=self.course).update(status=Enrollment.Status.COMPLETED)
+        second_course = Course.objects.create(instructor=self.instructor, title="Second course")
+        second_enrollment = Enrollment.objects.create(student=self.learner, course=second_course)
+        CourseProgress.objects.create(enrollment=second_enrollment, percentage=20)
+        module = Module.objects.create(course=second_course, title="Second module")
+        lesson = Lesson.objects.create(module=module, title="Second lesson")
+        LessonProgress.objects.create(enrollment=second_enrollment, lesson=lesson, completed=True)
+        quiz = Quiz.objects.create(course=second_course, title="Second quiz")
+        QuizAttempt.objects.create(quiz=quiz, student=self.learner, score=20)
+        assignment = Assignment.objects.create(course=second_course, title="Second assignment")
+        AssignmentSubmission.objects.create(assignment=assignment, student=self.learner, score=25)
+        Enrollment.objects.create(student=self.other_learner, course=self.course)
+        first_quiz = Quiz.objects.get(course=self.course)
+        QuizAttempt.objects.create(quiz=first_quiz, student=self.other_learner, score=0)
+        self.client.force_login(self.organization)
+        report_url = reverse("organizations:reports")
+        filters = {"course": self.course.slug, "status": "completed"}
+        response = self.client.get(report_url, filters)
+        summary = response.context["summary"]
+        self.assertEqual(summary["learners"], 1)
+        self.assertEqual(summary["enrollments"], 1)
+        self.assertEqual(summary["completed"], 1)
+        self.assertEqual(summary["lessons_completed"], 1)
+        self.assertEqual(summary["quiz_average"], 88)
+        self.assertEqual(summary["assignment_average"], 92)
+        self.assertEqual(
+            [row["course_id"] for row in response.context["course_rows"]], [self.course.pk],
+        )
+        self.assertEqual(response.context["course_rows"][0]["quiz_average"], 88)
+
+        export = self.client.get(reverse("organizations:export_report"), filters)
+        rows = list(csv.DictReader(StringIO(export.content.decode())))
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["email"], self.learner.email)
+        self.assertEqual(rows[0]["average_progress"], "50.0")
+        self.assertEqual(rows[0]["completed_lessons"], "1")
+        self.assertEqual(rows[0]["quiz_average"], "88.0")
+        self.assertEqual(rows[0]["assignment_average"], "92.0")
+
+        snapshot = self.client.post(reverse("organizations:generate_report"), query_params=filters)
+        self.assertRedirects(snapshot, response.wsgi_request.get_full_path())
+        saved_snapshot = OrganizationReport.objects.get(organization=self.organization)
+        self.assertIn(f"Course: {self.course.title}", saved_snapshot.summary)
+        self.assertIn("Average quiz score: 88.0", saved_snapshot.summary)
+
+        incomplete = self.client.get(report_url, {**filters, "status": "not_completed"})
+        self.assertContains(incomplete, "No learners match these filters.")
+        by_course_search = self.client.get(report_url, {"q": self.course.title, "status": "completed"})
+        self.assertEqual(by_course_search.context["summary"]["enrollments"], 1)
+        detail_url = reverse("organizations:learner_performance", args=[self.learner.pk])
+        detail = self.client.get(detail_url, filters)
+        self.assertContains(detail, "Checkpoint")
+        self.assertNotContains(detail, "Second quiz")
+
+    def test_reports_reject_course_outside_organization_roster(self):
+        outside_course = Course.objects.create(instructor=self.instructor, title="Outside course")
+        Enrollment.objects.create(student=self.other_learner, course=outside_course)
+        self.client.force_login(self.organization)
+        response = self.client.get(reverse("organizations:reports"))
+        self.assertNotContains(response, outside_course.title)
+        for route in ("organizations:reports", "organizations:export_report"):
+            with self.subTest(route=route):
+                response = self.client.get(reverse(route), {"course": outside_course.slug})
+                self.assertEqual(response.status_code, 404)
 
 
 class OrganizationSnapshotClearTests(TestCase):
