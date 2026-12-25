@@ -886,3 +886,16 @@ body.acadeval-dark .org-report-table td {
   border-top: 1px solid var(--acadeval-border, rgba(148, 163, 184, .18));
   padding-top: 1rem;
 }
+
+.course-gradebook-table .gradebook-learner {
+  min-width: 12rem;
+}
+
+.course-gradebook-table .gradebook-assessment {
+  min-width: 8.5rem;
+}
+
+.org-report-table tbody th {
+  font-size: .9rem;
+  text-transform: none;
+}

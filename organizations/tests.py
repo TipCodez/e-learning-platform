@@ -1,12 +1,15 @@
 import csv
 import re
+from datetime import timedelta
 from io import StringIO
 
 from django.core import mail
-from django.test import TestCase, override_settings
+from django.test import Client, TestCase, override_settings
 from django.urls import reverse
+from django.utils import timezone
 
 from accounts.models import CustomUser
+from notifications.models import Notification
 from organizations.models import OrganizationLearner, OrganizationReport
 
 
@@ -284,4 +287,136 @@ class OrganizationSnapshotClearTests(TestCase):
         response = self.client.get(reverse("organizations:reports"))
         self.assertContains(response, "Clear Snapshots")
         self.assertContains(response, reverse("organizations:clear_reports"))
+
+
+class CourseGradebookTests(TestCase):
+    @classmethod
+    def setUpTestData(cls):
+        cls.organization = CustomUser.objects.create_user(
+            email="gradebook-org@example.com", role=CustomUser.Role.ORGANIZATION,
+        )
+        cls.learner = CustomUser.objects.create_user(
+            email="gradebook-learner@example.com", first_name="Amina", last_name="Mensah",
+        )
+        cls.outsider = CustomUser.objects.create_user(email="gradebook-outsider@example.com")
+        OrganizationLearner.objects.create(organization=cls.organization, learner=cls.learner)
+        cls.course = Course.objects.create(instructor=cls.organization, title="Python Workshop")
+        Enrollment.objects.create(student=cls.learner, course=cls.course)
+        Enrollment.objects.create(student=cls.outsider, course=cls.course)
+        cls.url = reverse("organizations:course_gradebook", args=[cls.course.slug])
+
+    def test_displays_latest_submitted_quiz_score_and_grade_states(self):
+        quiz = Quiz.objects.create(course=self.course, title="Quiz with retakes")
+        started_quiz = Quiz.objects.create(course=self.course, title="Started quiz")
+        Quiz.objects.create(course=self.course, title="Untaken quiz")
+        now = timezone.now()
+        QuizAttempt.objects.create(quiz=quiz, student=self.learner, score=90, passed=True, submitted_at=now - timedelta(days=1))
+        QuizAttempt.objects.create(quiz=quiz, student=self.learner, score=0, submitted_at=now)
+        QuizAttempt.objects.create(quiz=quiz, student=self.learner)
+        QuizAttempt.objects.create(quiz=started_quiz, student=self.learner)
+        QuizAttempt.objects.create(quiz=quiz, student=self.outsider, score=97, passed=True, submitted_at=now)
+
+        graded = Assignment.objects.create(course=self.course, title="Graded assignment", max_score=20)
+        pending = Assignment.objects.create(course=self.course, title="Pending assignment")
+        Assignment.objects.create(course=self.course, title="Missing assignment")
+        AssignmentSubmission.objects.create(assignment=graded, student=self.learner, score=0)
+        AssignmentSubmission.objects.create(assignment=pending, student=self.learner)
+
+        self.client.force_login(self.organization)
+        response = self.client.get(self.url, {"q": "Amina Mensah"})
+        self.assertContains(response, self.learner.email)
+        self.assertNotContains(response, self.outsider.email)
+        self.assertContains(response, "<strong>0%</strong>", html=True)
+        self.assertContains(response, "<strong>0</strong> / 20", html=True)
+        self.assertContains(response, "In progress")
+        self.assertContains(response, "<span>Missing</span>", count=2, html=True)
+        self.assertContains(response, "Pending grade")
+        self.assertNotContains(response, "<strong>90%</strong>", html=True)
+
+        unfiltered = self.client.get(self.url)
+        self.assertEqual(unfiltered.context["page"].paginator.count, 1)
+        self.assertNotContains(unfiltered, "97%")
+        response = self.client.get(self.url, {"q": self.outsider.email})
+        self.assertContains(response, "No enrolled learners match your search.")
+
+    def test_gradebook_links_and_access_are_scoped_to_the_organization(self):
+        other_course = Course.objects.create(instructor=self.organization, title="Other course")
+        Enrollment.objects.create(student=self.outsider, course=other_course)
+        self.client.force_login(self.organization)
+        reports = self.client.get(reverse("organizations:reports"), {"course": self.course.slug})
+        self.assertContains(reports, self.url)
+        self.assertEqual(self.client.get(reverse("organizations:course_gradebook", args=[other_course.slug])).status_code, 404)
+        self.assertContains(self.client.get(self.url), "This course has no quizzes or assignments yet.")
+
+        self.client.force_login(self.learner)
+        self.assertRedirects(self.client.get(self.url), reverse("dashboards:home"), fetch_redirect_response=False)
+
+
+class CourseFollowUpTests(TestCase):
+    @classmethod
+    def setUpTestData(cls):
+        cls.organization = CustomUser.objects.create_user(
+            email="follow-up-org@example.com", role=CustomUser.Role.ORGANIZATION,
+        )
+        cls.learner = CustomUser.objects.create_user(email="follow-up-learner@example.com", first_name="Amina")
+        cls.inactive_learner = CustomUser.objects.create_user(email="follow-up-inactive@example.com")
+        cls.outsider = CustomUser.objects.create_user(email="follow-up-outsider@example.com")
+        for learner in (cls.learner, cls.inactive_learner):
+            OrganizationLearner.objects.create(organization=cls.organization, learner=learner)
+        cls.course = Course.objects.create(
+            instructor=cls.organization, title="Writing Workshop", status=Course.Status.PUBLISHED,
+        )
+        old_date = timezone.now() - timedelta(days=15)
+        cls.enrollment = Enrollment.objects.create(student=cls.learner, course=cls.course)
+        cls.inactive_enrollment = Enrollment.objects.create(
+            student=cls.inactive_learner, course=cls.course, last_accessed_at=old_date,
+        )
+        cls.outside_enrollment = Enrollment.objects.create(student=cls.outsider, course=cls.course)
+        cls.overdue = Assignment.objects.create(course=cls.course, title="Overdue essay", due_at=old_date)
+        Assignment.objects.create(course=cls.course, title="Future essay", due_at=timezone.now() + timedelta(days=7))
+        AssignmentSubmission.objects.create(assignment=cls.overdue, student=cls.inactive_learner)
+        cls.url = reverse("organizations:course_follow_up", args=[cls.course.slug])
+        cls.reminder_url = reverse("organizations:send_course_reminder", args=[cls.course.slug, cls.enrollment.pk])
+
+    def test_queue_shows_overdue_and_inactive_learners_and_filters_them(self):
+        self.client.force_login(self.organization)
+        response = self.client.get(self.url)
+        self.assertContains(response, self.learner.email)
+        self.assertContains(response, self.inactive_learner.email)
+        self.assertNotContains(response, self.outsider.email)
+        self.assertContains(response, "Overdue essay", count=1)
+        self.assertNotContains(response, "Future essay")
+        self.assertContains(response, "14+ days without lesson activity", count=1)
+
+        inactive = self.client.get(self.url, {"concern": "inactive"})
+        self.assertContains(inactive, self.inactive_learner.email)
+        self.assertNotContains(inactive, self.learner.email)
+        overdue = self.client.get(self.url, {"q": "Amina", "concern": "overdue"})
+        self.assertContains(overdue, self.learner.email)
+        self.assertNotContains(overdue, self.inactive_learner.email)
+
+    def test_reminders_require_post_csrf_and_roster_access(self):
+        client = Client(enforce_csrf_checks=True)
+        client.force_login(self.organization)
+        self.assertEqual(client.get(self.reminder_url).status_code, 405)
+        self.assertEqual(client.post(self.reminder_url).status_code, 403)
+        response = client.get(self.url)
+        csrf = response.cookies["csrftoken"].value
+        outside_url = reverse("organizations:send_course_reminder", args=[self.course.slug, self.outside_enrollment.pk])
+        self.assertEqual(client.post(outside_url, {"csrfmiddlewaretoken": csrf}).status_code, 404)
+
+        filters = {"concern": "overdue"}
+        for _ in range(2):
+            response = client.post(self.reminder_url, {"csrfmiddlewaretoken": csrf}, query_params=filters)
+            self.assertRedirects(response, f"{self.url}?concern=overdue", fetch_redirect_response=False)
+        reminder = Notification.objects.get()
+        self.assertEqual(reminder.user, self.learner)
+        self.assertEqual(reminder.link, self.course.get_absolute_url())
+        self.assertFalse(reminder.email_sent)
+        self.assertContains(client.get(self.url, filters), "Sent ")
+
+        AssignmentSubmission.objects.create(assignment=self.overdue, student=self.learner)
+        Notification.objects.filter(pk=reminder.pk).update(created_at=timezone.now() - timedelta(days=2))
+        client.post(self.reminder_url, {"csrfmiddlewaretoken": csrf})
+        self.assertEqual(Notification.objects.count(), 1)
 

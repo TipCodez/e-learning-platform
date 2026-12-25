@@ -8,6 +8,10 @@
         {% if selected_course %}<p class="text-muted mb-0">{{ selected_course.title }}</p>{% endif %}
       </div>
       <div class="d-flex flex-wrap gap-2 align-items-start">
+        {% if selected_course %}
+          <a class="btn btn-outline-primary" href="{% url 'organizations:course_gradebook' selected_course.slug %}">Gradebook</a>
+          <a class="btn btn-outline-primary" href="{% url 'organizations:course_follow_up' selected_course.slug %}">Follow-up</a>
+        {% endif %}
         <a class="btn btn-outline-primary" href="{% url 'organizations:export_report' %}{% if filter_query %}?{{ filter_query }}{% endif %}">Export CSV</a>
         <form method="post" action="{% url 'organizations:generate_report' %}{% if filter_query %}?{{ filter_query }}{% endif %}">
           {% csrf_token %}
@@ -121,6 +125,7 @@
               <th>Lessons</th>
               <th>Quiz performance</th>
               <th>Assignment performance</th>
+              <th scope="col">Actions</th>
             </tr>
           </thead>
           <tbody>
@@ -132,9 +137,15 @@
                 <td>{{ row.lessons_completed }} completed</td>
                 <td>{{ row.quiz_average }}% avg<span>{{ row.quiz_pass_rate }}% pass · {{ row.quiz_attempts }} attempts</span></td>
                 <td>{{ row.assignment_average }} avg<span>{{ row.graded_assignments }}/{{ row.assignment_submissions }} graded</span></td>
+                <td>
+                  <div class="d-flex flex-wrap gap-2">
+                    <a class="btn btn-sm btn-outline-primary" href="{% url 'organizations:course_gradebook' row.course_slug %}" aria-label="Gradebook for {{ row.course_title }}">Gradebook</a>
+                    <a class="btn btn-sm btn-outline-primary" href="{% url 'organizations:course_follow_up' row.course_slug %}" aria-label="Follow-up for {{ row.course_title }}">Follow-up</a>
+                  </div>
+                </td>
               </tr>
             {% empty %}
-              <tr><td colspan="6"><div class="empty-state">{% if filter_query %}No course enrollments match these filters.{% else %}No course enrollment data yet.{% endif %}</div></td></tr>
+              <tr><td colspan="7"><div class="empty-state">{% if filter_query %}No course enrollments match these filters.{% else %}No course enrollment data yet.{% endif %}</div></td></tr>
             {% endfor %}
           </tbody>
         </table>

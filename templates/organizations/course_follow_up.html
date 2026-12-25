@@ -1,0 +1,105 @@
+{% extends "base.html" %}
+{% block title %}{{ course.title }} Follow-up | Acadeval{% endblock %}
+{% block content %}
+<section class="section-pad">
+  <div class="container">
+    <div class="d-flex flex-wrap justify-content-between align-items-start gap-3 mb-4">
+      <div class="text-break">
+        <h1 class="h2 text-slate mb-1">Learner Follow-up</h1>
+        <p class="text-muted mb-0">{{ course.title }}</p>
+      </div>
+      <div class="d-flex flex-wrap gap-2">
+        <a class="btn btn-outline-primary" href="{% url 'organizations:reports' %}?course={{ course.slug|urlencode }}">Back to Reports</a>
+        <a class="btn btn-outline-primary" href="{% url 'organizations:course_gradebook' course.slug %}">Gradebook</a>
+      </div>
+    </div>
+
+    <form class="org-report-filters d-flex flex-wrap align-items-end gap-2 mb-3" method="get" role="search" aria-label="Filter learners">
+      <div class="col-12 col-sm-5 col-lg-4">
+        <label class="form-label" for="follow-up-query">Learner</label>
+        <input class="form-control" id="follow-up-query" name="q" type="search" value="{{ filters.q }}" placeholder="Name or email">
+      </div>
+      <div class="col-12 col-sm-auto">
+        <label class="form-label" for="follow-up-concern">Reason</label>
+        <select class="form-select" id="follow-up-concern" name="concern">
+          <option value="">All reasons</option>
+          <option value="inactive"{% if filters.concern == "inactive" %} selected{% endif %}>No lesson opened in {{ inactivity_days }} days</option>
+          <option value="overdue"{% if filters.concern == "overdue" %} selected{% endif %}>Overdue assignments</option>
+        </select>
+      </div>
+      <button class="btn btn-primary" type="submit">Filter</button>
+      {% if filter_query %}
+        <a class="btn btn-outline-primary" href="{% url 'organizations:course_follow_up' course.slug %}">Reset</a>
+      {% endif %}
+    </form>
+
+    {% if rows %}
+      <div class="table-responsive" role="region" tabindex="0" aria-label="Learners who need follow-up">
+        <table class="table align-middle org-report-table">
+          <caption class="caption-top text-muted">{{ page.start_index }}&ndash;{{ page.end_index }} of {{ page.paginator.count }} learners</caption>
+          <thead>
+            <tr>
+              <th scope="col">Learner</th>
+              <th scope="col">Last lesson opened</th>
+              <th scope="col">Overdue work</th>
+              <th scope="col">Reminder</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for row in rows %}
+              {% with enrollment=row.enrollment learner=row.enrollment.student %}
+                <tr>
+                  <th scope="row" class="text-break text-reset">
+                    <a href="{% url 'organizations:learner_performance' learner.pk %}?course={{ course.slug|urlencode }}">{{ learner.get_full_name|default:learner.email }}</a>
+                    {% if learner.get_full_name %}<small class="d-block text-muted fw-normal">{{ learner.email }}</small>{% endif %}
+                  </th>
+                  <td>
+                    {{ enrollment.last_accessed_at|date:"M j, Y"|default:"No lessons opened" }}
+                    {% if enrollment.inactive %}<span>{{ inactivity_days }}+ days without lesson activity</span>{% endif %}
+                  </td>
+                  <td class="text-break">
+                    {% if row.overdue %}
+                      <details>
+                        <summary>{{ row.overdue|length }} overdue assignment{{ row.overdue|length|pluralize }}</summary>
+                        <ul class="mb-0 mt-2 ps-3">
+                          {% for assignment in row.overdue %}
+                            <li>{{ assignment.title }} <small class="text-muted">Due {{ assignment.due_at|date:"M j, Y" }}</small></li>
+                          {% endfor %}
+                        </ul>
+                      </details>
+                    {% else %}
+                      <span>None</span>
+                    {% endif %}
+                  </td>
+                  <td>
+                    {% if enrollment.last_reminder and enrollment.last_reminder > reminder_cutoff %}
+                      <span>Sent {{ enrollment.last_reminder|date:"M j, H:i" }}</span>
+                    {% else %}
+                      <form method="post" action="{% url 'organizations:send_course_reminder' course.slug enrollment.pk %}{% querystring %}">
+                        {% csrf_token %}
+                        <button class="btn btn-sm btn-outline-primary" type="submit" aria-label="Send reminder to {{ learner.get_full_name|default:learner.email }}">Send Reminder</button>
+                      </form>
+                      {% if enrollment.last_reminder %}<span>Last sent {{ enrollment.last_reminder|date:"M j, H:i" }}</span>{% endif %}
+                    {% endif %}
+                  </td>
+                </tr>
+              {% endwith %}
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      {% if page.has_other_pages %}
+        <nav class="d-flex align-items-center justify-content-between gap-2 mt-3" aria-label="Follow-up pages">
+          {% if page.has_previous %}<a class="btn btn-sm btn-outline-primary" href="{% querystring page=page.previous_page_number %}">Previous</a>{% endif %}
+          <span class="text-muted">Page {{ page.number }} of {{ page.paginator.num_pages }}</span>
+          {% if page.has_next %}<a class="btn btn-sm btn-outline-primary ms-auto" href="{% querystring page=page.next_page_number %}">Next</a>{% endif %}
+        </nav>
+      {% endif %}
+    {% elif filter_query %}
+      <p class="empty-state">No learners match these filters.</p>
+    {% else %}
+      <p class="empty-state">No learners need follow-up in this course.</p>
+    {% endif %}
+  </div>
+</section>
+{% endblock %}

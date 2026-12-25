@@ -1,0 +1,96 @@
+{% extends "base.html" %}
+{% block title %}{{ course.title }} Gradebook | Acadeval{% endblock %}
+{% block content %}
+<section class="section-pad">
+  <div class="container">
+    <div class="d-flex flex-wrap justify-content-between align-items-start gap-3 mb-4">
+      <div class="text-break">
+        <h1 class="h2 text-slate mb-1">Course Gradebook</h1>
+        <p class="text-muted mb-0">{{ course.title }}</p>
+      </div>
+      <a class="btn btn-outline-primary" href="{% url 'organizations:reports' %}?course={{ course.slug|urlencode }}">Back to Reports</a>
+    </div>
+
+    <form class="org-report-filters d-flex flex-wrap align-items-end gap-2 mb-3" method="get" role="search" aria-label="Gradebook learners">
+      <div class="col-12 col-sm-6 col-lg-4">
+        <label class="form-label" for="gradebook-query">Learner</label>
+        <input class="form-control" id="gradebook-query" type="search" name="q" value="{{ query }}" placeholder="Name or email">
+      </div>
+      <button class="btn btn-primary" type="submit">Search</button>
+      {% if query %}
+        <a class="btn btn-outline-primary" href="{% url 'organizations:course_gradebook' course.slug %}">Clear search</a>
+      {% endif %}
+    </form>
+
+    {% if rows and quizzes or rows and assignments %}
+      <div class="table-responsive" role="region" tabindex="0" aria-label="Course grades">
+        <table class="table align-middle org-report-table course-gradebook-table">
+          <caption class="caption-top text-muted">
+            {{ page.start_index }}&ndash;{{ page.end_index }} of {{ page.paginator.count }} learners{% if quizzes %} &middot; Latest submitted quiz scores{% endif %}
+          </caption>
+          <thead>
+            <tr>
+              <th scope="col" class="gradebook-learner">Learner</th>
+              {% for quiz in quizzes %}
+                <th scope="col" class="gradebook-assessment text-break">
+                  {{ quiz.title }}<span class="d-block text-muted fw-normal">Quiz</span>
+                </th>
+              {% endfor %}
+              {% for assignment in assignments %}
+                <th scope="col" class="gradebook-assessment text-break">
+                  {{ assignment.title }}<span class="d-block text-muted fw-normal">Assignment</span>
+                </th>
+              {% endfor %}
+            </tr>
+          </thead>
+          <tbody>
+            {% for row in rows %}
+              {% with learner=row.enrollment.student %}
+                <tr>
+                  <th scope="row" class="text-break text-reset">
+                    <a href="{% url 'organizations:learner_performance' learner.pk %}?course={{ course.slug|urlencode }}">{{ learner.get_full_name|default:learner.email }}</a>
+                    {% if learner.get_full_name %}<span class="d-block text-muted fw-normal">{{ learner.email }}</span>{% endif %}
+                  </th>
+                  {% for cell in row.quizzes %}
+                    <td>
+                      {% if cell.score is not None %}
+                        <strong>{{ cell.score|floatformat:"-2" }}%</strong><span>{{ cell.label }}</span>
+                      {% else %}
+                        <span>{{ cell.label }}</span>
+                      {% endif %}
+                    </td>
+                  {% endfor %}
+                  {% for cell in row.assignments %}
+                    <td>
+                      {% if cell.score is not None %}
+                        <strong>{{ cell.score|floatformat:"-2" }}</strong> / {{ cell.max_score }}
+                      {% else %}
+                        <span>{{ cell.label }}</span>
+                      {% endif %}
+                    </td>
+                  {% endfor %}
+                </tr>
+              {% endwith %}
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      {% if page.has_other_pages %}
+        <nav class="d-flex align-items-center justify-content-between gap-2 mt-3" aria-label="Gradebook pages">
+          {% if page.has_previous %}
+            <a class="btn btn-sm btn-outline-primary" href="?page={{ page.previous_page_number }}{% if query %}&amp;q={{ query|urlencode }}{% endif %}">Previous</a>
+          {% endif %}
+          <span class="text-muted">Page {{ page.number }} of {{ page.paginator.num_pages }}</span>
+          {% if page.has_next %}
+            <a class="btn btn-sm btn-outline-primary ms-auto" href="?page={{ page.next_page_number }}{% if query %}&amp;q={{ query|urlencode }}{% endif %}">Next</a>
+          {% endif %}
+        </nav>
+      {% endif %}
+    {% elif not quizzes and not assignments %}
+      <p class="empty-state">This course has no quizzes or assignments yet.</p>
+    {% else %}
+      <p class="empty-state">No enrolled learners match your search.</p>
+    {% endif %}
+  </div>
+</section>
+{% endblock %}
